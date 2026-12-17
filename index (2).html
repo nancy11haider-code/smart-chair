@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<title>SMART CHAIR</title>
+
+<style>
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    padding: 15px;
+    font-family: Arial, sans-serif;
+    background: #f1f5f5;
+    color: #263238;
+    text-align: center;
+}
+
+header {
+    background: #168c79;
+    color: white;
+    padding: 22px;
+    border-radius: 15px;
+    margin-bottom: 20px;
+}
+
+header h1 {
+    margin: 0;
+    font-size: 30px;
+}
+
+header p {
+    margin-bottom: 0;
+}
+
+.section {
+    background: white;
+    padding: 20px;
+    margin: 15px auto;
+    max-width: 650px;
+    border-radius: 15px;
+    box-shadow: 0 3px 10px #00000012;
+}
+
+h2 {
+    color: #168c79;
+}
+
+#grid {
+    display: grid;
+    grid-template-columns: repeat(8, 1fr);
+    gap: 5px;
+    width: min(100%, 440px);
+    margin: 20px auto;
+    touch-action: none;
+    user-select: none;
+}
+
+.cell {
+    aspect-ratio: 1;
+    padding: 0;
+    margin: 0;
+    background: #e7eeee;
+    border: 1px solid #ccd8d8;
+    border-radius: 6px;
+    cursor: pointer;
+}
+
+.cell.selected {
+    background: #168c79;
+}
+
+.cell.start {
+    background: #3277bd;
+}
+
+.cell.end {
+    background: #e5a52d;
+}
+
+button {
+    border: none;
+    border-radius: 9px;
+    padding: 13px 18px;
+    margin: 5px;
+    background: #168c79;
+    color: white;
+    font-size: 16px;
+    cursor: pointer;
+}
+
+.secondary {
+    background: #64748b;
+}
+
+.blue {
+    background: #347fbd;
+}
+
+.danger {
+    background: #d94343;
+}
+
+button:active {
+    transform: scale(0.97);
+}
+
+#voiceText,
+#status {
+    background: #f1f5f5;
+    padding: 15px;
+    border-radius: 10px;
+    min-height: 45px;
+}
+
+#coordinates {
+    color: #168c79;
+    font-weight: bold;
+}
+
+@media (max-width: 450px) {
+    body {
+        padding: 8px;
+    }
+
+    .section {
+        padding: 12px;
+    }
+
+    button {
+        font-size: 14px;
+        padding: 12px;
+    }
+}
+</style>
+</head>
+
+<body>
+
+<header>
+    <h1>SMART CHAIR</h1>
+    <p>Smart Assistive Navigation System</p>
+    <p>نظام التحكم الذكي بالكرسي</p>
+</header>
+
+
+<div class="section">
+    <button class="blue" onclick="connect()">اتصال بالكرسي</button>
+    <button class="secondary" onclick="resetPosition()">الكرسي في نقطة البداية</button>
+</div>
+
+<!-- الرسم على شبكة الإحداثيات -->
+
+<div class="section">
+
+    <h2>التحكم عن طريق الرسم</h2>
+
+    <p>
+        ارسم المسار بإصبعك أو باستخدام الماوس
+    </p>
+
+    <div id="grid"></div>
+
+    <p id="coordinates">
+        عدد النقاط: 0
+    </p>
+
+    <button class="secondary" onclick="undoPath()">
+        تراجع
+    </button>
+
+    <button class="secondary" onclick="clearPath()">
+        مسح المسار
+    </button>
+
+    <button onclick="sendPath()">
+        تنفيذ المسار
+    </button>
+
+</div>
+
+
+<!-- التحكم الصوتي -->
+
+<div class="section">
+
+    <h2>التحكم الصوتي</h2>
+
+    <p>
+        اضغط على الميكروفون واذكر المكان المطلوب
+    </p>
+
+    <button class="blue" onclick="startVoice()">
+        🎤 ابدأ التسجيل
+    </button>
+
+    <p id="voiceText">
+        لم يتم تسجيل أمر بعد
+    </p>
+
+    <button onclick="sendDestination()">
+        تأكيد الوجهة
+    </button>
+
+</div>
+
+
+<!-- التحكم والإيقاف -->
+
+<div class="section">
+
+    <h2>التحكم بالكرسي</h2>
+
+    <button class="danger" onclick="stopRobot()">
+        إيقاف
+    </button>
+
+    <p id="status">
+        البرنامج يعمل 
+    </p>
+
+</div>
+
+
+<script>
+const SERVICE = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
+const RX = "6e400002-b5a3-f393-e0a9-e50e24dcca9e";
+const TX = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";
+const CELL_CM = 30;                 // طول المربع على الأرض
+const HOME = {x: 3, y: 7};          // نقطة البداية: أسفل الشبكة، الوجه للأعلى
+
+const places = {
+    "الصالة": {x: 2, y: 3}, "الصالون": {x: 2, y: 3}, "المطبخ": {x: 5, y: 2},
+    "غرفة النوم": {x: 6, y: 6}, "الحمام": {x: 1, y: 5}
+};
+
+let pos = {...HOME}, heading = 0, path = [], selectedDestination = "";
+let isDrawing = false, moving = false, lost = false, stopped = false;
+let rx = null, done = null, queue = Promise.resolve();
+
+const $ = id => document.getElementById(id);
+const say = t => $("status").textContent = t;
+const same = (a, b) => a.x === b.x && a.y === b.y;
+
+for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
+    const cell = document.createElement("button");
+    cell.type = "button";
+    cell.className = "cell";
+    cell.dataset.x = x;
+    cell.dataset.y = y;
+    cell.addEventListener("pointerdown", e => {
+        e.preventDefault();
+        cell.releasePointerCapture(e.pointerId);
+        isDrawing = true;
+        addPoint(cell);
+    });
+    $("grid").appendChild(cell);
+}
+document.addEventListener("pointermove", e => {
+    if (!isDrawing) return;
+    const el = document.elementFromPoint(e.clientX, e.clientY);
+    if (el && el.classList.contains("cell")) addPoint(el);
+});
+document.addEventListener("pointerup", () => isDrawing = false);
+document.addEventListener("pointercancel", () => isDrawing = false);
+
+function addPoint(cell) {
+    if (moving) return;
+    const p = {x: Number(cell.dataset.x), y: Number(cell.dataset.y)};
+    if (!path.length) path.push({...pos});   // المسار يبدأ من مكان الكرسي
+    if (!same(path[path.length - 1], p)) path.push(p);
+    updateGrid();
+}
+function updateGrid() {
+    document.querySelectorAll(".cell").forEach(cell => {
+        const p = {x: Number(cell.dataset.x), y: Number(cell.dataset.y)};
+        cell.classList.toggle("selected", path.some(q => same(p, q)));
+        cell.classList.toggle("start", same(p, pos));
+        cell.classList.toggle("end", path.length > 1 && same(p, path[path.length - 1]));
+    });
+    $("coordinates").textContent = "عدد النقاط: " + path.length;
+}
+function undoPath() { if (!moving) { path.pop(); updateGrid(); } }
+function clearPath() { if (!moving) { path = []; updateGrid(); } }
+
+async function connect() {
+    if (!navigator.bluetooth) return say("افتح الصفحة من Chrome على أندرويد برابط https");
+    try {
+        const device = await navigator.bluetooth.requestDevice({filters: [{services: [SERVICE]}]});
+        device.addEventListener("gattserverdisconnected", () => {
+            rx = null;
+            abort();
+            say("انقطع الاتصال");
+        });
+        const server = await device.gatt.connect();
+        const service = await server.getPrimaryService(SERVICE);
+        const tx = await service.getCharacteristic(TX);
+        await tx.startNotifications();
+        tx.addEventListener("characteristicvaluechanged", () => { if (done) done(true); });
+        rx = await service.getCharacteristic(RX);
+        say("تم الاتصال بالكرسي");
+    } catch (e) { say("فشل الاتصال: " + e.message); }
+}
+function write(text) {                       // أمر واحد في كل مرة
+    const job = queue.then(() => rx.writeValue(new TextEncoder().encode(text)));
+    queue = job.catch(() => {});
+    return job;
+}
+async function step(command) {
+    const finished = new Promise(resolve => {
+        const timer = setTimeout(() => resolve(false), 30000);
+        done = ok => { clearTimeout(timer); resolve(ok); };
+    });
+    await write(command);
+    return finished;
+}
+
+async function drive(points) {
+    if (moving) return;
+    if (!rx) return say("اضغط «اتصال بالكرسي» أولاً");
+    if (lost) return say("أعد الكرسي للبداية واضغط الزر بالأعلى");
+    moving = true;
+    stopped = false;
+    say("الكرسي يتحرك");
+    try {
+        for (const p of points.slice(1)) {
+            const dx = p.x - pos.x, dy = p.y - pos.y;
+            const target = Math.atan2(dx, -dy) * 180 / Math.PI;
+            const turn = Math.round(((target - heading + 540) % 360) - 180);
+            const steps = [];
+            if (turn) steps.push("T " + turn);
+            steps.push("D " + Math.round(Math.hypot(dx, dy) * CELL_CM));
+            for (const s of steps) {
+                if (stopped || !(await step(s)) || stopped) throw new Error("stop");
+            }
+            heading = target;
+            pos = {...p};
+            updateGrid();
+        }
+        say("وصلنا");
+    } catch (e) {
+        if (!stopped) stopRobot();
+    }
+    moving = false;
+    path = [];
+    updateGrid();
+}
+function sendPath() {
+    if (path.length < 2) return alert("ارسم مساراً أولاً");
+    drive(path);
+}
+function abort() {
+    stopped = true;
+    if (moving) lost = true;                 // لا نعرف أين توقف
+    if (done) done(false);
+}
+function stopRobot() {
+    abort();
+    if (rx) write("S").catch(() => say("تعذر الإيقاف، افصل البطارية"));
+    say("توقف. أعد الكرسي للبداية");
+}
+function resetPosition() {
+    if (moving) return;
+    pos = {...HOME};
+    heading = 0;
+    lost = false;
+    path = [];
+    updateGrid();
+    say("جاهز");
+}
+
+function startVoice() {
+    const R = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!R) return alert("المتصفح لا يدعم التعرف على الصوت");
+    const r = new R();
+    r.lang = "ar-SY";
+    r.onstart = () => $("voiceText").textContent = "أستمع إليك الآن...";
+    r.onresult = e => identifyDestination(e.results[0][0].transcript);
+    r.onerror = e => $("voiceText").textContent = "حدث خطأ في التسجيل: " + e.error;
+    r.start();
+}
+function identifyDestination(text) {
+    selectedDestination = "";
+    if (/وقف|قف|توقف/.test(text)) return stopRobot();
+    const name = Object.keys(places).find(n => text.includes(n));
+    if (name) selectedDestination = name;
+    $("voiceText").textContent = name ? "الوجهة المحددة: " + name : "لم أتعرف على المكان: " + text;
+}
+function sendDestination() {
+    if (moving) return say("انتظر حتى يقف الكرسي");
+    if (!selectedDestination) return alert("سجل الوجهة أولاً");
+    if (!confirm("هل تريد الذهاب إلى " + selectedDestination + "؟")) return;
+    const p = places[selectedDestination];
+    if (same(p, pos)) return say("أنت هناك");
+    path = [{...pos}, p];
+    updateGrid();
+    drive(path);
+}
+updateGrid();
+</script>
+
+</body>
+</html>
